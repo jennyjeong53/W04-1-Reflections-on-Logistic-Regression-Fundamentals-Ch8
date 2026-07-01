@@ -1,0 +1,895 @@
+---
+title: "W04-1: Reflection on Logistic Regression and Ch8 (Preprocessing with Recipes)"
+author: "Yujin Jeong"
+date: today
+format:
+
+  html:
+    toc: true
+    toc-depth: 4
+    toc-expand: 1
+    toc-location: right-body
+    toc-title: "Contents"
+    number-sections: true
+    code-fold: show
+    code-tools: true
+    theme: cosmo
+    highlight-style: github
+    df-print: paged
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+  freeze: true
+---
+
+# **Video Quizzes:**
+
+1.  You have watched four videos in this module about fundamental concepts: log, Odds, Odds Ratio, log(Odds), log (Odds Ratio), and logistic regression. To help you better understand the concepts, I prepared some quizzes at [https://jaejungca.github.io/recipes/w02_video_quiz_combined.htmlLinks to an external site.](https://jaejungca.github.io/recipes/w02_video_quiz_combined.html). Both this file and QMD files can be pulled from my GitHub repo on the recipes. If you have cloned it before, you can pull all the updated files. Alternatively, you can copy the code from the web page, as I made the source viewable. 
+
+2.  Copy the codes into the QMD file you prepared above.
+
+3.  Address each of the 23 quizzes
+
+## Q1 Answer
+
+If (2\^5 = 32), then (\log\_2(32) = 5), because the logarithm tells us which exponent gives 32 when the base is 2.
+
+```{r}
+log(32, base = 2)
+```
+
+Logging income is useful because income values vary a lot. Taking the log reduces the effect of extremely large values and makes the distribution easier for the model to handle.
+
+------------------------------------------------------------------------
+
+## Q2 Answer
+
+```{r}
+log(4 * 8, base = 2)
+log(4, base = 2) + log(8, base = 2)
+```
+
+The two results are the same. This property is helpful because adding log values is more stable than multiplying many very small probabilities.
+
+------------------------------------------------------------------------
+
+## Q3 Answer
+
+```{r}
+orders <- c(10, 20, 80, 40, 1000)
+
+mean(orders)
+exp(mean(log(orders)))
+```
+
+The geometric mean is a better measure of the typical customer because it is less affected by the very large \$1,000 order. The arithmetic mean is pulled upward by that one extreme value.
+
+------------------------------------------------------------------------
+
+## Q4 Answer
+
+```{r}
+log(0)
+log(0 + 1)
+```
+
+`log(0)` returns `-Inf` because the logarithm of zero is not defined. The offset of 1 makes every value at least 1, so the log transformation can be applied safely. Since `log(1)` equals 0, it provides a reasonable lower bound.
+
+------------------------------------------------------------------------
+
+## Q5 Answer
+
+```{r}
+income_val <- 49021
+
+log(income_val, base = 2)
+log10(income_val)
+log(income_val)
+
+log(income_val) / log10(income_val)
+```
+
+The ratio is about 2.302585, which is the constant used to convert between the natural log and log base 10. After `step_normalize()`, the choice of log base does not make much difference because the variables are standardized.
+
+------------------------------------------------------------------------
+
+## Q6 Answer
+
+```{r}
+yes <- 142
+no <- 3000 - 142
+
+p <- yes / (yes + no)
+p
+
+odds <- yes / no
+odds
+
+p / (1 - p)
+```
+
+The probability of responding is about 0.047, or 4.7%. The odds are about 0.05, meaning there are about 5 customers who respond for every 100 customers who do not.
+
+------------------------------------------------------------------------
+
+## Q7 Answer
+
+```{r}
+prob_to_odds <- function(p) p / (1 - p)
+
+prob_to_odds(0.20)
+prob_to_odds(0.50)
+prob_to_odds(0.80)
+```
+
+The odds are 0.25, 1, and 4 for probabilities of 20%, 50%, and 80%, respectively. As the probability gets closer to 1, the odds increase much more quickly.
+
+------------------------------------------------------------------------
+
+## Q8 Answer
+
+```{r}
+probs <- c(0.10, 0.50, 0.90)
+odds <- probs / (1 - probs)
+log_odds <- log(odds)
+
+data.frame(
+  probability = probs,
+  odds = odds,
+  log_odds = log_odds
+)
+```
+
+When the probability is 0.50, the odds are 1, so the log odds are 0. This makes sense because there is an equal chance that the event happens or does not happen.
+
+The log-odds values are symmetric around 0. This symmetry makes logistic regression easier because positive values indicate higher odds, negative values indicate lower odds, and 0 represents no preference.
+
+------------------------------------------------------------------------
+
+## Q9 Answer
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+
+tidymodels_prefer()
+
+set.seed(123)
+n <- 3000
+
+mail_data <- tibble(
+  customer_id = paste0("C", str_pad(1:n, 5, pad = "0")),
+  age = round(rnorm(n, mean = 45, sd = 12)),
+  income = round(rlnorm(n, meanlog = 10.8, sdlog = 0.6)),
+  recency_days = round(rexp(n, rate = 1 / 60)),
+  freq_12mo = rpois(n, lambda = 3),
+  avg_order_amt = round(rlnorm(n, meanlog = 4.2, sdlog = 0.5), 2),
+  channel = sample(
+    c("email", "direct_mail", "digital"),
+    n,
+    replace = TRUE,
+    prob = c(0.5, 0.3, 0.2)
+  ),
+  region = sample(
+    c("West", "South", "Midwest", "Northeast"),
+    n,
+    replace = TRUE
+  ),
+  loyalty_tier = sample(
+    c("Bronze", "Silver", "Gold", "Platinum"),
+    n,
+    replace = TRUE,
+    prob = c(0.4, 0.3, 0.2, 0.1)
+  ),
+  responded = rbinom(
+    n,
+    1,
+    prob = plogis(
+      -3 +
+        0.02 * (age - 45) +
+        0.3 * log(income / 50000) +
+        0.1 * freq_12mo -
+        0.005 * recency_days
+    )
+  )
+) |>
+  mutate(
+    income = if_else(runif(n) < 0.08, NA_real_, income),
+    avg_order_amt = if_else(runif(n) < 0.05, NA_real_, avg_order_amt),
+    responded = factor(responded, levels = c(1, 0), labels = c("yes", "no"))
+  )
+
+# Overall response rate
+p_respond <- mean(mail_data$responded == "yes")
+p_respond
+
+# Convert to log odds
+log(p_respond / (1 - p_respond))
+```
+
+To convert predicted probabilities to log odds, I would use:
+
+```{r}
+#preds |>
+  #mutate(log_odds = log(.pred_yes / (1 - .pred_yes)))
+```
+
+The logit simply transforms a probability into log odds, which is the scale used by logistic regression.
+
+------------------------------------------------------------------------
+
+## Q10 Answer
+
+Logistic regression is a good choice for a binary outcome because it models log odds instead of raw probabilities. Log odds can take any value from negative infinity to positive infinity, so they work well with a linear model.
+
+Working in log-odds space is also mathematically simpler because predictor effects can be added together. The final result can then be converted back into a probability using the logistic function.
+
+------------------------------------------------------------------------
+
+## Q11 Answer
+
+```{r}
+tier_summary <- mail_data |>
+  group_by(loyalty_tier) |>
+  summarise(
+    yes = sum(responded == "yes"),
+    no = sum(responded == "no"),
+    odds = yes / no,
+    .groups = "drop"
+  )
+
+tier_summary
+
+gold_odds <- tier_summary |>
+  filter(loyalty_tier == "Gold") |>
+  pull(odds)
+
+bronze_odds <- tier_summary |>
+  filter(loyalty_tier == "Bronze") |>
+  pull(odds)
+
+OR <- gold_odds / bronze_odds
+OR
+```
+
+If the odds ratio is greater than 1, Gold customers have higher odds of responding than Bronze customers. If it is less than 1, Bronze customers have higher odds.
+
+------------------------------------------------------------------------
+
+## Q12 Answer
+
+```{r}
+log(OR)
+
+OR_reverse <- bronze_odds / gold_odds
+log(OR_reverse)
+```
+
+The two log odds ratios have the same magnitude but opposite signs. A log odds ratio of 0 means there is no association because the odds ratio equals 1.
+
+------------------------------------------------------------------------
+
+## Q13 Answer
+
+```{r}
+tier_summary |>
+  mutate(
+    OR_vs_bronze = odds / bronze_odds,
+    log_OR = log(OR_vs_bronze)
+  ) |>
+  arrange(desc(abs(log_OR)))
+```
+
+The loyalty tier with the largest absolute log odds ratio has the strongest relationship with response. The one closest to zero has the weakest relationship.
+
+A simple explanation for a marketing manager would be:
+
+> Customers in this loyalty tier are more likely to respond than Bronze customers based on the observed data.
+
+------------------------------------------------------------------------
+
+## Q14 Answer
+
+```{r}
+gold_bronze <- mail_data |>
+  filter(loyalty_tier %in% c("Gold", "Bronze"))
+
+ct <- table(gold_bronze$loyalty_tier, gold_bronze$responded)
+ct
+
+fisher.test(ct)
+```
+
+The p-value tells us whether the difference in response rates is likely due to chance. If the p-value is below 0.05, the difference is statistically significant.
+
+Fisher's Exact Test is usually preferred when sample sizes are small or expected counts are low.
+
+------------------------------------------------------------------------
+
+## Q15 Answer
+
+```{r}
+chisq.test(ct)
+```
+
+The chi-square test should give a similar conclusion because this dataset is fairly large. With about 3,000 observations, the chi-square test is generally appropriate.
+
+------------------------------------------------------------------------
+
+## Q16 Answer
+
+If a log odds ratio is many standard deviations away from zero, it suggests that the predictor has a real effect rather than random variation.
+
+The Wald test checks whether each coefficient is significantly different from zero. Lasso has a similar goal because it shrinks weak coefficients toward zero and can remove unimportant predictors completely.
+
+There is no single best test for every situation. Fisher's test is useful for small samples, chi-square works well for larger tables, and the Wald test is commonly used within logistic regression.
+
+------------------------------------------------------------------------
+
+## Q17 Answer
+
+If the coefficient for `freq_12mo` is positive, it means that customers who purchased more often in the past year have higher odds of responding to the campaign.
+
+After `step_normalize()`, all numeric predictors are on a similar scale. This makes it easier to compare the size of the coefficients because they are no longer affected by their original units.
+
+------------------------------------------------------------------------
+
+## Q18 Answer
+
+Linear regression predicts a continuous numeric value, while logistic regression predicts the probability of a binary outcome.
+
+A straight line is not suitable for a yes/no outcome because it can produce predictions below 0 or above 1. Those values cannot be interpreted as probabilities.
+
+For a customer with very high income and frequent purchases, a linear regression model might predict a value greater than 1, which is not meaningful as a probability.
+
+------------------------------------------------------------------------
+
+## Q19 Answer
+
+```{r}
+plogis(-3)
+plogis(0)
+plogis(3)
+```
+
+`plogis(0)` returns 0.5 because when the linear predictor is zero,
+
+\[ P=\frac{1}{1+e^{0}}=\frac12. \]
+
+In the setup code, `plogis()` converts the combined effects of age, income, purchase frequency, and recency into the probability that a customer will respond to the direct-mail campaign.
+
+------------------------------------------------------------------------
+
+## Q20 Answer
+
+Logistic regression does not use least squares because the response variable is either 0 or 1, so ordinary residuals are not appropriate.
+
+Instead, the model finds the coefficients that make the observed responses as likely as possible. This is called maximum likelihood estimation.
+
+To evaluate model performance, we usually use measures such as ROC AUC, accuracy, precision, recall, sensitivity, specificity, or log loss instead of relying on residual plots.
+
+------------------------------------------------------------------------
+
+## Q21 Answer
+
+```{r}
+library(tidymodels)
+tidymodels_prefer()
+
+mail_split <- initial_split(mail_data, prop = 0.80, strata = responded)
+mail_train <- training(mail_split)
+mail_test <- testing(mail_split)
+
+mail_rec <- recipe(responded ~ ., data = mail_train) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+
+library(glmnet)
+
+lr_spec <- logistic_reg(penalty = 0.01, mixture = 1) |>
+  set_engine("glmnet") |>
+  set_mode("classification")
+
+mail_fit <- workflow() |>
+  add_recipe(mail_rec) |>
+  add_model(lr_spec) |>
+  fit(data = mail_train)
+
+preds <- augment(mail_fit, new_data = mail_test)
+
+summary(preds$.pred_yes)
+
+ggplot(preds, aes(x = .pred_yes, fill = responded)) +
+  geom_histogram(bins = 40, alpha = 0.7, position = "identity") +
+  labs(
+    title = "Distribution of Predicted Probabilities",
+    x = "P(responded = yes)",
+    y = "Count"
+  ) +
+  theme_minimal()
+```
+
+Most predicted probabilities are fairly low because only a small percentage of customers respond.
+
+A threshold of 0.5 is probably too high for this dataset since very few customers would be classified as responders. A lower threshold, such as 0.05 or 0.10, would likely be more practical for a marketing campaign.
+
+To compare different thresholds, I would look at metrics such as sensitivity, precision, or ROC AUC.
+
+------------------------------------------------------------------------
+
+## Q22 Answer
+
+Lasso and the Wald test both help identify important predictors. The difference is that Lasso applies a penalty and can shrink some coefficients all the way to zero, effectively removing them from the model.
+
+```{r}
+mail_fit |>
+  extract_fit_parsnip() |>
+  tidy() |>
+  filter(term != "(Intercept)") |>
+  arrange(desc(abs(estimate)))
+```
+
+Any predictor with an estimated coefficient of exactly zero has been removed by the Lasso penalty.
+
+If the coefficient for `freq_12mo` is positive, customers who purchase more frequently are expected to have higher odds of responding.
+
+------------------------------------------------------------------------
+
+## Q23 Answer
+
+Taking the log of the odds makes the relationship easier to model because log odds can take any value, while probabilities are limited to values between 0 and 1. Comparing odds with a ratio is more meaningful than comparing them with a difference because odds naturally work on a multiplicative scale. Logistic regression models these log odds as a linear combination of the predictors and then converts the result back into a probability using the logistic function.
+
+If the model predicts `.pred_yes = 0.08`, it means that the customer has about an 8% chance of responding to the direct-mail campaign based on the available information.
+
+# **Log Assignments:**
+
+1.  These assignments practice the logarithm operations covered in the[Week 2 notebookLinks to an external site.](https://jaejungca.github.io/recipes/w02_ds_preprocessing.html) (Section 2.1 — Explaining how Income distribution changes from normal to logged data):[https://jaejungca.github.io/recipes/w02_log_assignments.htmlLinks to an external site.](https://jaejungca.github.io/recipes/w02_log_assignments.html). 
+
+2.  Both QMD and HTML files can be found from the same GitHub Repo.
+
+3.  Copy the code and add it to your QMD file.
+
+4.  Address each assignment: **Assignment L.1 through Assignment L.5**.
+
+## Assignment L.1 Answer
+
+```{r}
+income_c00005 <- 233070
+
+log(income_c00005)
+log10(income_c00005)
+log(income_c00005, base = 10)
+```
+
+The natural log is about 12.36, and the log base 10 value is about 5.37.
+
+The recipe uses `base = 10` mostly because it is easier to interpret. For example, income values like 10,000, 100,000, and 1,000,000 become 4, 5, and 6 on the log base 10 scale. The natural log would also work, but base 10 is a little more readable.
+
+------------------------------------------------------------------------
+
+## Assignment L.2 Answer
+
+```{r}
+mu <- 10.8
+sigma <- 0.6
+
+median_income <- exp(mu)
+median_income
+
+mean_income <- exp(mu + sigma^2 / 2)
+mean_income
+
+exp(10.8)
+exp(10.98)
+```
+
+The median income is about \$49,021. The mean income is about \$58,693.
+
+The mean is higher than the median because income is right-skewed. A smaller number of very high incomes pulls the average upward, while the median stays closer to the typical customer.
+
+------------------------------------------------------------------------
+
+## Assignment L.3 Answer
+
+```{r}
+GSD <- exp(0.6)
+GSD
+
+median_income <- exp(10.8)
+
+lower_bound <- median_income / GSD
+upper_bound <- median_income * GSD
+
+lower_bound
+upper_bound
+```
+
+The GSD is about 1.82. Using the median income, the typical range is about \$26,893 to \$89,342, which is very close to the shaded green band from the notebook.
+
+In plain English, this means a typical customer’s income is around the median, but the normal spread is multiplicative rather than additive. Most typical customers are roughly within this income range.
+
+------------------------------------------------------------------------
+
+## Assignment L.4 Answer
+
+```{r}
+# Step 1: median and mean of income, removing missing values
+mail_data |>
+  summarise(
+    median_income = median(income, na.rm = TRUE),
+    mean_income = mean(income, na.rm = TRUE)
+  )
+```
+
+These values should be fairly close to the theoretical median and mean, but they will not match exactly because this dataset is a random sample and it also has some missing income values.
+
+```{r}
+# Step 2: create log_income and summarize it
+mail_data_log <- mail_data |>
+  mutate(log_income = log(income))
+
+mail_data_log |>
+  summarise(
+    median_log_income = median(log_income, na.rm = TRUE),
+    mean_log_income = mean(log_income, na.rm = TRUE)
+  )
+```
+
+The median and mean of `log_income` should be close to 10.8, since the income variable was generated from a log-normal distribution with `meanlog = 10.8`.
+
+```{r}
+# Step 3: back-transform with exp()
+log_summary <- mail_data_log |>
+  summarise(
+    median_log_income = median(log_income, na.rm = TRUE),
+    mean_log_income = mean(log_income, na.rm = TRUE)
+  )
+
+log_summary |>
+  mutate(
+    exp_median_log_income = exp(median_log_income),
+    exp_mean_log_income = exp(mean_log_income)
+  )
+```
+
+Applying `exp()` to the median of `log_income` gives back the dollar-scale median fairly well. Applying `exp()` to the mean of `log_income` gives the geometric mean, not the regular arithmetic mean of income. That is why it does not exactly recover the dollar-scale mean.
+
+------------------------------------------------------------------------
+
+## Assignment L.5 Answer
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+tidymodels_prefer()
+
+log_base_compare <- tibble(
+  income = c(10000, 100000, 1000000)
+) |>
+  mutate(
+    log_natural = log(income),
+    log_base10 = log10(income),
+    ratio = log_natural / log_base10
+  )
+
+log_base_compare
+```
+
+The ratio is the same for each row, about 2.302585, which is `log(10)`.
+
+```{r}
+log(10)
+```
+
+The choice of log base does not matter much for modeling because natural log and log base 10 differ only by a constant scale factor. After `step_log()`, the recipe uses `step_normalize()`, which centers and scales numeric variables. Because of that, the constant difference between log bases gets absorbed during normalization.
+
+# **Exercises:**
+
+1.  These assignments can be found in the [Week 2 notebook](https://jaejungca.github.io/recipes/w02_ds_preprocessing.html)
+
+2.  Both QMD and HTML files can be found from the same GitHub Repo.
+
+3.  Copy the code and add it to your QMD file.
+
+4.  Address each assignment: Exercise 3.1, Exercise 8.1, Exercise 8.2, Exercise 8.3, Exercise 8.4, Exercise 8.5, Exercise 8.6, Exercise 8.7, Exercise 8.8
+
+## Exercise 3.1 Answer
+
+```{r}
+set.seed(617)
+
+mail_split_80 <- initial_split(
+  mail_data,
+  prop = 0.80,
+  strata = responded
+)
+
+mail_train_80 <- training(mail_split_80)
+mail_test_80 <- testing(mail_split_80)
+
+mail_split_70 <- initial_split(
+  mail_data,
+  prop = 0.70,
+  strata = responded
+)
+
+mail_train_70 <- training(mail_split_70)
+mail_test_70 <- testing(mail_split_70)
+
+nrow(mail_train_80)
+nrow(mail_test_80)
+
+nrow(mail_train_70)
+nrow(mail_test_70)
+
+records_moved <- nrow(mail_train_80) - nrow(mail_train_70)
+records_moved
+
+bind_rows(
+  mail_train_80 |> count(responded) |> mutate(set = "train_80"),
+  mail_test_80 |> count(responded) |> mutate(set = "test_80"),
+  mail_train_70 |> count(responded) |> mutate(set = "train_70"),
+  mail_test_70 |> count(responded) |> mutate(set = "test_70")
+) |>
+  group_by(set) |>
+  mutate(response_rate = n / sum(n) * 100)
+```
+
+Changing `prop` from 0.80 to 0.70 moves about 300 records from the training set to the test set. Since the split is stratified by `responded`, the response rate should stay very similar in both the training and test sets.
+
+------------------------------------------------------------------------
+
+## Exercise 8.1 Answer
+
+```{r}
+mail_rec_mean <- recipe(responded ~ ., data = mail_train) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_mean(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+mail_prep_mean <- prep(mail_rec_mean)
+
+tidy(mail_prep_mean, number = 1)
+```
+
+I would prefer median imputation for `income` because income is right-skewed. The mean can be pulled upward by a few very high-income customers, while the median better represents a typical customer.
+
+------------------------------------------------------------------------
+
+## Exercise 8.2 Answer
+
+```{r}
+mail_prep_dummy <- prep(mail_rec)
+
+mail_train_ord <- mail_train |>
+  mutate(
+    loyalty_tier = factor(
+      loyalty_tier,
+      levels = c("Bronze", "Silver", "Gold", "Platinum"),
+      ordered = TRUE
+    )
+  )
+
+mail_rec_ord <- recipe(responded ~ ., data = mail_train_ord) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_ordinalscore(loyalty_tier) |>
+  step_dummy(channel, region) |>
+  step_zv(all_predictors())
+
+mail_prep_ord <- prep(mail_rec_ord)
+
+baked_dummy <- bake(mail_prep_dummy, new_data = mail_train)
+baked_ord <- bake(mail_prep_ord, new_data = mail_train_ord)
+
+ncol(baked_dummy)
+ncol(baked_ord)
+
+names(baked_ord)
+```
+
+Yes, this changes the number of columns. With dummy encoding, `loyalty_tier` becomes several dummy columns. With `step_ordinalscore()`, it becomes one ordered numeric column, so the baked data has fewer columns.
+
+------------------------------------------------------------------------
+
+## Exercise 8.3 Answer
+
+```{r}
+mail_rec_interact <- recipe(responded ~ ., data = mail_train) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_interact(terms = ~ freq_12mo:income) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+mail_prep_interact <- prep(mail_rec_interact)
+
+bake(mail_prep_interact, new_data = mail_train) |>
+  select(contains("freq_12mo"), contains("income")) |>
+  glimpse()
+```
+
+The marketing intuition is that purchase frequency and income may work together. For example, a high-income customer who also buys often may be much more valuable than a high-income customer who rarely buys.
+
+------------------------------------------------------------------------
+
+## Exercise 8.4 Answer
+
+```{r}
+mail_rec_no_norm <- recipe(responded ~ ., data = mail_train) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+mail_wf_no_norm <- workflow() |>
+  add_recipe(mail_rec_no_norm) |>
+  add_model(lr_spec)
+
+mail_fit_no_norm <- fit(mail_wf_no_norm, data = mail_train)
+
+preds_no_norm <- augment(mail_fit_no_norm, new_data = mail_test)
+
+roc_auc_original <- preds |>
+  roc_auc(truth = responded, .pred_yes)
+
+roc_auc_no_norm <- preds_no_norm |>
+  roc_auc(truth = responded, .pred_yes)
+
+roc_auc_original
+roc_auc_no_norm
+```
+
+The ROC AUC may change when normalization is removed. For Lasso logistic regression, normalization is important because the penalty depends on coefficient size. Without normalization, variables measured on larger scales can be penalized differently, which can make the model less fair across predictors.
+
+------------------------------------------------------------------------
+
+## Exercise 8.5 Answer
+
+```{r}
+set.seed(617)
+
+unstratified_rates <- map_dfr(1:5, function(i) {
+  split_i <- initial_split(
+    mail_data,
+    prop = 0.80
+  )
+
+  test_i <- testing(split_i)
+
+  test_i |>
+    summarise(
+      split = i,
+      response_rate = mean(responded == "yes")
+    )
+})
+
+unstratified_rates
+
+sd(unstratified_rates$response_rate)
+
+set.seed(617)
+
+stratified_rates <- map_dfr(1:5, function(i) {
+  split_i <- initial_split(
+    mail_data,
+    prop = 0.80,
+    strata = responded
+  )
+
+  test_i <- testing(split_i)
+
+  test_i |>
+    summarise(
+      split = i,
+      response_rate = mean(responded == "yes")
+    )
+})
+
+stratified_rates
+
+sd(stratified_rates$response_rate)
+```
+
+The unstratified splits usually have more variation in the test response rate. Stratification reduces this variation because it forces the response class balance to stay similar across the training and test sets.
+
+------------------------------------------------------------------------
+
+## Exercise 8.6 Answer
+
+```{r}
+# Correct approach: prep on training data
+mail_prep_train <- prep(mail_rec, training = mail_train)
+test_baked_correct <- bake(mail_prep_train, new_data = mail_test)
+
+# Incorrect approach: prep on test data
+mail_rec_test <- recipe(responded ~ ., data = mail_test) |>
+  update_role(customer_id, new_role = "ID") |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+mail_prep_test <- prep(mail_rec_test, training = mail_test)
+
+tidy(mail_prep_train, number = 3) |>
+  filter(terms == "income")
+
+tidy(mail_prep_test, number = 3) |>
+  filter(terms == "income")
+```
+
+The second approach is data leakage because the preprocessing values are learned from the test set. The test set is supposed to represent new unseen data, so its information should not be used when preparing the model.
+
+------------------------------------------------------------------------
+
+## Exercise 8.7 Answer
+
+```{r}
+mail_prep_final <- prep(mail_rec)
+
+tidy(mail_prep_final)
+
+tidy(mail_prep_final, number = 3) |>
+  arrange(terms)
+
+tidy(mail_prep_final, number = 1)
+
+mail_data |>
+  summarise(
+    income = median(income, na.rm = TRUE),
+    age = median(age),
+    recency_days = median(recency_days),
+    freq_12mo = median(freq_12mo),
+    avg_order_amt = median(avg_order_amt, na.rm = TRUE)
+  )
+```
+
+`tidy(mail_prep)` lists all preprocessing steps in the recipe. The imputation step shows the median values learned from the training data. The normalization step shows the means and standard deviations learned from the training data after the earlier preprocessing steps were applied.
+
+------------------------------------------------------------------------
+
+## Exercise 8.8 Answer
+
+```{r}
+mail_rec_with_id <- recipe(responded ~ ., data = mail_train) |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_log(income, avg_order_amt, recency_days, base = 10, offset = 1) |>
+  step_normalize(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors())
+
+mail_prep_with_id <- prep(mail_rec_with_id)
+
+baked_with_id <- bake(mail_prep_with_id, new_data = mail_train)
+
+#glimpse(baked_with_id)
+#names(baked_with_id)
+```
+
+Without `update_role(customer_id, new_role = "ID")`, `customer_id` is treated like a predictor. Since it is a character variable with many unique values, the recipe may try to create many dummy variables from it.
+
+An ID variable should not be used as a predictor because it does not contain meaningful information about customer behavior. It can also cause overfitting because the model may learn individual customer labels instead of real patterns.
+
+# Appendix
+
+## Published Links
+
+-   [Published report on GitHub Pages](https://jennyjeong53.github.io/W04-1-Reflections-on-Logistic-Regression-Fundamentals-Ch8/)
+
+-   [GitHub Repository](https://github.com/jennyjeong53/W04-1-Reflections-on-Logistic-Regression-Fundamentals-Ch8)
